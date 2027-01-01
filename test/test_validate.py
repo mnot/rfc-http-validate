@@ -2,7 +2,6 @@
 
 from test.conftest import run
 
-
 # -- empty / degenerate messages -------------------------------------------
 
 
@@ -90,6 +89,46 @@ def test_header_only_message_has_no_start_line_error() -> None:
     # A line whose first token ends in ':' is treated as a header, not a start line.
     ui = run("Foo: 1", {"foo": "item"})
     assert ui.messages("success") == ["valid"]
+
+
+# -- HTTP/2 field diagrams --------------------------------------------------
+
+
+def test_request_diagram_preserves_equals_in_values() -> None:
+    ui = run(
+        ":method = GET\n:scheme = https\n:authority = example.net\n"
+        ":path = /menu.png?size=2\npriority = u=5, i",
+        {"priority": "dictionary"},
+    )
+    assert ui.kinds() == ["success"]
+
+
+def test_response_diagram_checks_structured_fields() -> None:
+    ui = run(
+        ":status = 200\ncontent-type = image/png\npriority = u=1",
+        {"priority": "dictionary"},
+    )
+    assert "error" not in ui.kinds()
+    assert "success" in ui.kinds()
+    assert "error" in run(":status = 200\nfoo = :::", {"foo": "list"}).kinds()
+
+
+def test_bad_diagrams() -> None:
+    for message in (
+        ":method = FROB",
+        ": = x",
+        ":method: = FROB",
+        "::status = 200",
+        ":method = GET\nbad/name = y",
+        ":status = 700",
+        ":status = ok",
+        ":status = 200\nContent-Type = text/plain",
+        ":status = 200\n:method = GET",
+        ":status = 200\n:status = 200",
+        ":method = GET\nfoo = 1\n:path = /",
+        ":method = GET\nmalformed",
+    ):
+        assert "error" in run(message).kinds(), message
 
 
 # -- header combining ------------------------------------------------------

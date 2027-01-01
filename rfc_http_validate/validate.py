@@ -1,3 +1,4 @@
+import re
 from typing import Callable, Dict, List
 
 import http_sf
@@ -36,13 +37,20 @@ class RfcHttpValidator:
             return
         lines = message.split("\n")
         lines = self.combine_8792(lines)
-        skip_lines = self.check_start_line(lines[0])
+        diagram = lines[0].startswith(":")
+        skip_lines = 0 if diagram else self.check_start_line(lines[0])
         try:
-            headers = self.combine_headers(lines[skip_lines:])
+            headers = self.combine_headers(lines[skip_lines:], diagram)
         except ValueError as why:
             self.ui.error(self.location(), str(why))
             return
         for hname, hvalue in headers.items():
+            if diagram and hname.startswith(":"):
+                if hname == ":method" and hvalue not in REGISTERED_METHODS:
+                    self.ui.error(self.location(hvalue), "Method not recognised")
+                elif hname == ":status":
+                    self.check_status_code(hvalue)
+                continue
             header_type = self.field_types.get(hname)
             subject = f"{hname}: {hvalue}"
             try:
@@ -74,10 +82,7 @@ class RfcHttpValidator:
                     f"Status line '{start_line}' isn't 'HTTP/1.1 [status_code] [status_phrase]'",
                 )
             else:
-                if not parts[1].isdigit():
-                    self.ui.error(self.location(parts[1]), "Non-numeric status code")
-                elif not 99 < int(parts[1]) < 600:
-                    self.ui.error(self.location(parts[1]), "Status code out of range")
+                self.check_status_code(parts[1])
         else:
             if len(parts) < 3:
                 self.ui.error(
@@ -96,6 +101,12 @@ class RfcHttpValidator:
                         self.location(start_line), "Request line has extra text"
                     )
         return 1
+
+    def check_status_code(self, code: str) -> None:
+        if not (code.isascii() and code.isdigit()):
+            self.ui.error(self.location(code), "Non-numeric status code")
+        elif len(code) != 3 or not 99 < int(code) < 600:
+            self.ui.error(self.location(code), "Status code out of range")
 
     def combine_8792(self, lines: List[str]) -> List[str]:
         if not "NOTE: '\\' line wrapping per RFC 8792" in lines[0]:
@@ -116,7 +127,9 @@ class RfcHttpValidator:
                 output.append(line)
         return output
 
-    def combine_headers(self, lines: List[str]) -> Dict[str, str]:
+    def combine_headers(
+        self, lines: List[str], diagram: bool = False
+    ) -> Dict[str, str]:
         headers = {}  # type: Dict[str, str]
         prev_name: str = ""
         in_body = False
@@ -135,9 +148,21 @@ class RfcHttpValidator:
                     f"First header field line '{line}' starts with whitespace"
                 )
             try:
-                name, value = line.split(":", 1)
+                name, value = line.split("=" if diagram else ":", 1)
             except ValueError as why:
                 raise ValueError(f"Non-field line '{line}' in content") from why
+            if diagram:
+                name = name.rstrip()
+                # Lowercase HTTP token, optionally prefixed by a single colon.
+                if not re.fullmatch(r":?[a-z0-9!#$%&'*+.^_`|~-]+", name):
+                    raise ValueError(f"Invalid diagram field name '{name}'")
+                if name.startswith(":"):
+                    if (name == ":status" and headers) or ":status" in headers:
+                        raise ValueError("Mixed request and response pseudo-headers")
+                    if name in headers or (prev_name and not prev_name.startswith(":")):
+                        raise ValueError(
+                            f"Repeated or misplaced pseudo-header '{name}'"
+                        )
             if " " in name:
                 self.ui.error(self.location(name), "Whitespace in field name")
             name = name.lower()

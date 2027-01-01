@@ -20,7 +20,21 @@ It checks that the content of an HTTP message:
 * Has one or more HTTP/1.1 header field lines, possibly with line folding (so that long lines can be formatted within the constraints of the RFC format)
 * Optionally, has a response body, separated from the header fields with a single empty line
 
-The start line will be checked that the method or status code is reasonable, and that the version identifier `HTTP/1.1` is correct. The URL in requests will not be validated, however.
+For HTTP/2-style diagrams, start with a pseudo-header and separate field
+names from values with an equals sign, as in [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218.html#section-4.2).
+
+~~~ http-message
+:method = GET
+:scheme = https
+:authority = docs.example
+:path = /guide
+priority = u=2
+~~~
+
+The validator checks methods, status codes and configured Structured Fields.
+It does not check that every required pseudo-header is present.
+
+For HTTP/1.1, the validator checks the request method or response status code and the version identifier. It does not validate the request URL.
 
 Header fields will be validated for general syntax. Additionally, header field names that are configured with structured type information (see below) will be validated according to that type.
 
